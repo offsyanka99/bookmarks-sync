@@ -1,4 +1,5 @@
 import { getSettings, saveSettings, saveMeta, clearSyncState } from '../lib/storage.js';
+import { clearLogs, exportLogs, getLogs, initDebugLog, log, setLoggingEnabled } from '../lib/debugLog.js';
 import { reconcileAccount } from '../lib/sync.js';
 import {
   requestHostPermission,
@@ -12,7 +13,35 @@ import {
 } from '../lib/api.js';
 import { normalizeTimeFormat } from '../lib/formatDateTime.js';
 import { getClientInfo } from '../lib/clientInfo.js';
-import { browserLabel, BTN_SHOW_KEY, BTN_HIDE_KEY } from '../lib/uiStrings.js';
+import {
+  browserLabel,
+  BTN_SHOW_KEY,
+  BTN_HIDE_KEY,
+  DIAG_TITLE,
+  DIAG_ENABLE,
+  DIAG_NOTE,
+  DIAG_LEVEL,
+  DIAG_REFRESH,
+  DIAG_COPY,
+  DIAG_DOWNLOAD,
+  DIAG_CLEAR,
+  DIAG_EMPTY,
+  DIAG_CLEAR_CONFIRM,
+  DIAG_COPIED,
+  DIAG_DOWNLOADED,
+  DIAG_CLEARED,
+  DIAG_COPY_FAILED,
+  DIAG_SAVE_FAILED,
+  DIAG_LEVELS,
+} from '../lib/uiStrings.js';
+
+const LEVEL_RANK = { debug: 10, info: 20, warn: 30, error: 40 };
+const debugLoggingInput = document.getElementById('debugLogging');
+const logLevel = document.getElementById('log-level');
+const logView = document.getElementById('log-view');
+const logMeta = document.getElementById('log-meta');
+const logMsg = document.getElementById('log-msg');
+let cachedLogs = [];
 
 const form = document.getElementById('form');
 const msg = document.getElementById('msg');
@@ -104,12 +133,20 @@ async function runConnectionTestInPage(apiBaseUrl, apiKey) {
   await saveMeta({ serverTimeFormat: timeFormat });
 
   let authLine = 'Auth: skipped (no API key)';
+  let bookmarkCount = null;
   if (apiKey) {
     const list = await listBookmarks({ apiBaseUrl, apiKey });
     await reconcileAccount({ apiBaseUrl, apiKey });
-    const count = list?.count ?? list?.bookmarks?.length ?? 0;
-    authLine = `Auth: ok · ${count} bookmarks on server`;
+    bookmarkCount = list?.count ?? list?.bookmarks?.length ?? 0;
+    authLine = `Auth: ok · ${bookmarkCount} bookmarks on server`;
   }
+  log.info('options', 'test connection', {
+    ok: true,
+    health: health?.status || 'ok',
+    auth: Boolean(apiKey),
+    bookmarkCount,
+    host: permitted ? 'granted' : 'uncertain',
+  });
 
   return [
     `Health: ${health?.status || 'ok'}`,
@@ -121,6 +158,105 @@ async function runConnectionTestInPage(apiBaseUrl, apiKey) {
   ].join('\n');
 }
 
+function showLogMsg(text, kind) {
+  if (!logMsg) return;
+  logMsg.hidden = !text;
+  logMsg.textContent = text || '';
+  logMsg.classList.remove('ok', 'error');
+  if (kind) logMsg.classList.add(kind);
+}
+
+function applyDiagnosticsStrings() {
+  const title = document.getElementById('diagnostics-title');
+  const enable = document.getElementById('diagnostics-enable');
+  const note = document.getElementById('diagnostics-note');
+  const filter = document.getElementById('diagnostics-filter');
+  if (title) title.textContent = DIAG_TITLE;
+  if (enable) enable.textContent = DIAG_ENABLE;
+  if (note) note.textContent = DIAG_NOTE;
+  if (filter) {
+    const text = [...filter.childNodes].find(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()
+    );
+    if (text) text.textContent = `${DIAG_LEVEL}\n`;
+  }
+  const refresh = document.getElementById('btn-log-refresh');
+  const copy = document.getElementById('btn-log-copy');
+  const download = document.getElementById('btn-log-download');
+  const clear = document.getElementById('btn-log-clear');
+  if (refresh) refresh.textContent = DIAG_REFRESH;
+  if (copy) copy.textContent = DIAG_COPY;
+  if (download) download.textContent = DIAG_DOWNLOAD;
+  if (clear) clear.textContent = DIAG_CLEAR;
+  if (logLevel) {
+    const current = logLevel.value;
+    logLevel.replaceChildren();
+    for (const item of DIAG_LEVELS) {
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.label;
+      logLevel.append(option);
+    }
+    logLevel.value = current || 'all';
+  }
+}
+
+function changedSettingKeys(previous, saved) {
+  const keys = new Set([...Object.keys(previous || {}), ...Object.keys(saved || {})]);
+  const changed = [];
+  for (const key of keys) {
+    if (!Object.is(previous?.[key], saved?.[key])) changed.push(key);
+  }
+  changed.sort();
+  return changed;
+}
+
+function formatLogEntry(entry) {
+  const time = Number.isFinite(entry?.t) ? new Date(entry.t).toISOString() : '';
+  const lvl = String(entry?.lvl || '').toUpperCase().padEnd(5, ' ');
+  const scope = entry?.scope || '';
+  const run = entry?.runId ? ` #${entry.runId}` : '';
+  const msg = entry?.msg || '';
+  let data = '';
+  if (entry?.data !== undefined) {
+    try {
+      data = ` ${JSON.stringify(entry.data)}`;
+    } catch {
+      data = '';
+    }
+  }
+  return `${time} ${lvl} ${scope}${run} ${msg}${data}`;
+}
+
+function renderLogs() {
+  if (!logView) return;
+  const min = logLevel?.value || 'all';
+  const rank = LEVEL_RANK[min] || 0;
+  const filtered = min === 'all'
+    ? cachedLogs
+    : cachedLogs.filter((entry) => (LEVEL_RANK[entry?.lvl] || 0) >= rank);
+  const view = filtered.slice(-200).reverse();
+  if (view.length === 0) {
+    logView.textContent = DIAG_EMPTY;
+  } else {
+    logView.textContent = view.map(formatLogEntry).join('\n');
+  }
+  if (logMeta) {
+    logMeta.textContent = `Showing ${view.length} of ${filtered.length}, newest first.`;
+  }
+}
+
+async function refreshLogView() {
+  cachedLogs = await getLogs();
+  if (!Array.isArray(cachedLogs)) cachedLogs = [];
+  renderLogs();
+}
+
+async function exportText() {
+  const payload = await exportLogs();
+  return JSON.stringify(payload, null, 2);
+}
+
 function fillFooter() {
   const info = getClientInfo();
   const browserEl = document.getElementById('footer-browser');
@@ -130,6 +266,8 @@ function fillFooter() {
 }
 
 async function load() {
+  await initDebugLog();
+  applyDiagnosticsStrings();
   const s = await getSettings();
   form.apiBaseUrl.value = s.apiBaseUrl || '';
   form.apiKey.value = s.apiKey || '';
@@ -142,6 +280,8 @@ async function load() {
   form.matchByUrl.checked = s.matchByUrl !== false;
   form.destructiveFailsafe.checked = s.destructiveFailsafe !== false;
   form.destructiveFailsafePercent.value = String(s.destructiveFailsafePercent || 50);
+  if (debugLoggingInput) debugLoggingInput.checked = s.debugLogging === true;
+  setLoggingEnabled(s.debugLogging === true);
 
   const strategy = s.strategy || 'merge';
   const radio = form.querySelector(`input[name="strategy"][value="${strategy}"]`);
@@ -150,6 +290,11 @@ async function load() {
   updateIntervalVisibility();
   updateFailsafeVisibility();
   fillFooter();
+  try {
+    await refreshLogView();
+  } catch {
+    if (logView) logView.textContent = DIAG_EMPTY;
+  }
 }
 
 function updateFailsafeVisibility() {
@@ -199,7 +344,10 @@ form.addEventListener('submit', async (e) => {
       matchByUrl: form.matchByUrl.checked,
       destructiveFailsafe: form.destructiveFailsafe.checked,
       destructiveFailsafePercent: failsafePct,
+      debugLogging: Boolean(debugLoggingInput?.checked),
     });
+    setLoggingEnabled(saved.debugLogging === true);
+    log.info('options', 'settings saved', { keys: changedSettingKeys(previous, saved) });
     if (previous.apiBaseUrl !== saved.apiBaseUrl) {
       await clearSyncState();
     }
@@ -207,6 +355,11 @@ form.addEventListener('submit', async (e) => {
     await chrome.runtime.sendMessage({ type: 'SETTINGS_SAVED' });
     showMsg('Settings saved. Host permission granted for the API origin.', 'ok');
   } catch (err) {
+    log.error('options', 'settings save failed', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+      status: err?.status ?? null,
+    });
     showMsg(err?.message || String(err), 'error');
   }
 });
@@ -249,10 +402,100 @@ btnTest.addEventListener('click', async () => {
       await chrome.runtime.sendMessage({ type: 'TEST_CONNECTION' });
     } catch (err) {
       // non-fatal if background probe fails but page probe worked
-      console.debug('[bookmarks-sync:options] background test failed', String(err));
+      log.warn('options', 'background test failed', { name: err?.name || 'Error' });
     }
   } catch (err) {
+    log.error('options', 'test connection failed', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+      status: err?.status ?? null,
+    });
     showTestResult(err?.message || String(err), 'error');
+  }
+});
+
+debugLoggingInput?.addEventListener('change', async () => {
+  const next = Boolean(debugLoggingInput.checked);
+  if (!next) log.info('options', 'debug logging', { enabled: false });
+  try {
+    const saved = await saveSettings({ debugLogging: next });
+    setLoggingEnabled(saved.debugLogging === true);
+    if (next) log.info('options', 'debug logging', { enabled: true });
+    showLogMsg('');
+  } catch (err) {
+    debugLoggingInput.checked = !next;
+    setLoggingEnabled(!next);
+    log.error('options', 'debug logging save failed', { name: err?.name || 'Error' });
+    showLogMsg(DIAG_SAVE_FAILED, 'error');
+  }
+});
+
+logLevel?.addEventListener('change', renderLogs);
+
+document.getElementById('btn-log-refresh')?.addEventListener('click', async () => {
+  showLogMsg('');
+  try {
+    await refreshLogView();
+  } catch (err) {
+    log.error('options', 'log refresh failed', { name: err?.name || 'Error' });
+    showLogMsg(DIAG_EMPTY, 'error');
+  }
+});
+
+document.getElementById('btn-log-copy')?.addEventListener('click', async () => {
+  showLogMsg('');
+  try {
+    const text = await exportText();
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      copied = document.execCommand('copy');
+      area.remove();
+    }
+    showLogMsg(copied ? DIAG_COPIED : DIAG_COPY_FAILED, copied ? 'ok' : 'error');
+  } catch (err) {
+    log.error('options', 'log copy failed', { name: err?.name || 'Error' });
+    showLogMsg(DIAG_COPY_FAILED, 'error');
+  }
+});
+
+document.getElementById('btn-log-download')?.addEventListener('click', async () => {
+  showLogMsg('');
+  try {
+    const text = await exportText();
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `bookmarks-sync-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showLogMsg(DIAG_DOWNLOADED, 'ok');
+  } catch (err) {
+    log.error('options', 'log download failed', { name: err?.name || 'Error' });
+    showLogMsg(DIAG_COPY_FAILED, 'error');
+  }
+});
+
+document.getElementById('btn-log-clear')?.addEventListener('click', async () => {
+  if (!confirm(DIAG_CLEAR_CONFIRM)) return;
+  showLogMsg('');
+  try {
+    await clearLogs();
+    cachedLogs = [];
+    renderLogs();
+    showLogMsg(DIAG_CLEARED, 'ok');
+  } catch (err) {
+    log.error('options', 'log clear failed', { name: err?.name || 'Error' });
+    showLogMsg(DIAG_COPY_FAILED, 'error');
   }
 });
 

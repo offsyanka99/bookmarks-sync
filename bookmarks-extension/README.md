@@ -1,6 +1,6 @@
 # Bookmarks Sync — Browser Extensions
 
-**Extension package version:** `1.2.2` (Chrome / Firefox source). Server is versioned separately (`package.json`, currently **1.3.2**).
+**Extension package version:** `1.2.3` (Chrome / Firefox source). Server is versioned separately (`package.json`, currently **1.3.2**).
 
 Manifest **V3** extensions for **Chrome**, **Brave**, and **Firefox**. Each browser has its **own folder** with a correct `manifest.json` (Chromium and Firefox disagree on `background`).
 
@@ -83,12 +83,12 @@ Packaging / re-publish for the store: **[CHROME-STORE.md](./CHROME-STORE.md)**
 Temporary add-ons are **deleted when Firefox quits**. For a real install on **release Firefox**, use a **Mozilla-signed** `.xpi` (same extension id):
 
 ```text
-dist/bookmarks-sync-chrome-1.2.2.zip    # current Chrome package
-dist/bookmarks-sync-firefox-1.2.2.xpi   # Mozilla-signed Firefox 1.2.2
+dist/bookmarks-sync-chrome-1.2.3.zip    # current Chrome package
+dist/bookmarks-sync-firefox-1.2.3.xpi   # Mozilla-signed Firefox 1.2.3
 dist/bookmarks-sync-firefox.xpi         # stable name, same signed bytes
 ```
 
-`about:addons` → gear → **Install Add-on From File…** → choose `dist/bookmarks-sync-firefox-1.2.2.xpi` on release Firefox.
+`about:addons` → gear → **Install Add-on From File…** → choose `dist/bookmarks-sync-firefox-1.2.3.xpi` on release Firefox.
 
 ### Firefox — temporary (dev only)
 
@@ -134,9 +134,9 @@ bookmarks-extension/
 | Guard chrome ↔ firefox | `npm run ext:check` |
 | Install Chrome (users) | [Chrome Web Store](https://chromewebstore.google.com/detail/bookmarks-sync/ndiehbfpikbmhdgffcfohoeojlmfbpal) |
 | Pack Chrome store ZIP | `npm run ext:pack-chrome` → `dist/bookmarks-sync-chrome-*.zip` — see [CHROME-STORE.md](./CHROME-STORE.md) |
-| Pack unsigned Firefox `.xpi` | `npm run ext:pack-firefox` → overwrites `dist/bookmarks-sync-firefox.xpi` (restore the signed file afterward) |
-| Install Firefox (signed) | **`dist/bookmarks-sync-firefox-1.2.2.xpi`** (Mozilla-signed **1.2.2**) |
-| Install Chrome (unpacked / store zip) | **`dist/bookmarks-sync-chrome-1.2.2.zip`** |
+| Pack unsigned Firefox `.xpi` | `npm run ext:pack-firefox` → overwrites `dist/bookmarks-sync-firefox.xpi` (restore the signed 1.2.3 file afterward) |
+| Install Firefox (signed) | **`dist/bookmarks-sync-firefox-1.2.3.xpi`** (Mozilla-signed **1.2.3**) |
+| Install Chrome (unpacked / store zip) | **`dist/bookmarks-sync-chrome-1.2.3.zip`** |
 | Load Chromium (dev) | Unpacked → **`chrome/`** |
 | Load Firefox (dev) | Temporary add-on → **`firefox/`** |
 
@@ -171,6 +171,10 @@ bookmarks-extension/
 - Where **new** server bookmarks are created (Other Bookmarks / Bookmarks Bar)  
 - Remove local bookmarks deleted on the server  
 - **Match local bookmarks by URL** (recommended) — avoid creating a second local entry when the id map is incomplete  
+
+### Diagnostics
+
+- **Enable debug logging** — local ring buffer for bug reports. Off by default. Errors are still recorded when it is off. See [Troubleshooting → Logs](#logs).
 
 **Test connection** shows its multi-line result **directly under the button** (not at the bottom of the long form).
 
@@ -208,7 +212,7 @@ See [root README — API](../README.md#api-multi-user).
 | Permission | Why |
 |---|---|
 | `bookmarks` | Read/write bookmark tree |
-| `storage` | Settings, ID map, meta |
+| `storage` | Settings, ID map, meta, optional diagnostic logs |
 | `alarms` | Time-based sync |
 | `notifications` | Background error toasts |
 | Optional host access | Your API origin only |
@@ -231,8 +235,18 @@ See [root README — API](../README.md#api-multi-user).
 
 ### Logs
 
-- **Chromium:** extension details → Service worker → Inspect  
-- **Firefox:** `about:debugging` → Inspect  
+Options → **Diagnostics**:
+
+1. Turn on **Enable debug logging**. Logs stay on this device.
+2. Reproduce the sync problem (Sync now, or wait for a scheduled sync).
+3. Click **Refresh**, then **Copy** or **Download**.
+4. Attach the JSON to a GitHub issue. It includes the extension version, the browser, and the API base URL, and it does not include your API key, bookmark URLs, or bookmark titles.
+5. Click **Clear** when you are done, and turn logging off.
+
+Errors are still recorded when debug logging is off. Warnings and errors also appear in the service worker console. DevTools history is lost when the service worker stops; the Options log is kept in extension storage.
+
+- **Chromium:** extension details → Service worker → Inspect
+- **Firefox:** `about:debugging` → Inspect
 
 ---
 

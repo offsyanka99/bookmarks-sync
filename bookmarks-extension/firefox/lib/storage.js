@@ -50,6 +50,12 @@ const DEFAULT_SETTINGS = {
   matchByUrl: true,
 
   /**
+   * Local diagnostic ring buffer. Off by default. Error lines are still stored.
+   * clearSyncState() must not remove them.
+   */
+  debugLogging: false,
+
+  /**
    * @deprecated prefer timeBasedSync + syncIntervalMinutes; still read for migration
    */
   autoSyncMinutes: 0,
@@ -100,6 +106,7 @@ export function normalizeSettings(raw = {}) {
   next.destructiveFailsafePercent = Math.floor(pct);
 
   next.matchByUrl = next.matchByUrl !== false;
+  next.debugLogging = next.debugLogging === true;
 
   // Keep autoSyncMinutes aligned for any old UI/code paths
   next.autoSyncMinutes = next.timeBasedSync ? next.syncIntervalMinutes : 0;
@@ -176,7 +183,7 @@ export async function saveSyncSnapshot(snapshot) {
 
 /**
  * Drop id map, snapshot, and cursors. Used when the server URL or account changes.
- * Keeps settings and the last error so the options page can still explain itself.
+ * Keeps settings, the last error, and debugLogs so the options page can still explain itself.
  */
 export async function clearSyncState() {
   const meta = await getMeta();

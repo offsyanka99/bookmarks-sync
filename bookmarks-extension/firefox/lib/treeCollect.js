@@ -11,7 +11,7 @@ import {
   isFixedBrowserRootId,
   isMenuMirrorTitle,
 } from './folderCodec.js';
-import { debugWarn } from './debugLog.js';
+import { debugWarn, log } from './debugLog.js';
 
 export async function getRootIds() {
   const tree = await chrome.bookmarks.getTree();
@@ -32,13 +32,15 @@ export async function getRootIds() {
     if (kind === 'mobile') mobileId = c.id;
   }
 
-  return {
+  const found = {
     rootId: String(root.id),
     toolbarId: String(toolbarId || '1'),
     otherId: String(otherId || '2'),
     menuId: menuId != null ? String(menuId) : null,
     mobileId: mobileId != null ? String(mobileId) : null,
   };
+  log.info('treeCollect', 'roots', found);
+  return found;
 }
 
 /**
@@ -75,6 +77,7 @@ export async function clearManagedBookmarkRoots() {
       }
     }
   }
+  log.info('treeCollect', 'cleared', { roots: rootIds.length, removed });
   return removed;
 }
 
@@ -176,5 +179,11 @@ export async function collectLocalBookmarks() {
 
   // Top-level: allow title match so Brave "Bookmarks bar" / Firefox "Bookmarks Toolbar" map correctly.
   walk(tree[0]?.children || tree, [], 'other', false, null);
+  const folders = out.filter((item) => item.kind === 'folder').length;
+  log.info('treeCollect', 'collected', {
+    count: out.length,
+    folders,
+    urls: out.length - folders,
+  });
   return out;
 }

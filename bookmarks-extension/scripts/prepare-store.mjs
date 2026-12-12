@@ -177,11 +177,10 @@ Privacy policy URL:
   https://github.com/offsyanka99/bookmarks-sync/blob/main/docs/PRIVACY.md
 
 What's new (paste):
-• Large merges keep folder and URL matches from every part of the upload
-• Large uploads are split instead of failing when the library exceeds the server limit
-• Scheduled and change-based sync always merge. Download and Upload run from Sync now
-• The connection prompt asks only for your API address
-• Two folders with the same name stay separate
+• Optional diagnostic log on this device (Options → Diagnostics). Off by default
+• Errors stay in that log even when debug logging is off
+• A downloaded log omits the API key and bookmark URLs and titles. It includes the API address
+• Logs stay on this device and are not uploaded
 • Use with Bookmarks Sync server 1.3.2
 
 Single purpose:
@@ -208,6 +207,7 @@ This extension syncs bookmarks with a server URL the user configures (self-hoste
 It does not send data to the developer. Host access is optional and requested only
 for the origin of the API base URL when the user clicks Save or Test connection.
 Data collection category: bookmarksInfo (bookmark titles/URLs/folders for sync).
+Optional diagnostic logs stay in extension storage on the device and are not sent to the developer.
 Permissions: bookmarks, storage, alarms, notifications, optional_host_permissions.
 
 Privacy:

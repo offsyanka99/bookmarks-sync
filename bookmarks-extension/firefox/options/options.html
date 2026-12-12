@@ -201,6 +201,40 @@
         <p class="msg" id="msg" role="status" aria-live="polite" hidden></p>
       </form>
 
+      <section class="card" id="diagnostics">
+        <h2 id="diagnostics-title">Diagnostics</h2>
+        <label class="checkbox block-check">
+          <input type="checkbox" id="debugLogging" />
+          <span>
+            <strong id="diagnostics-enable">Enable debug logging</strong>
+            <span class="hint inline-hint" id="diagnostics-note">
+              Logs stay on this device and are not sent automatically. They omit API keys, bookmark URLs, and bookmark titles. Errors are kept even when this is off. Copy and Download export the full log.
+            </span>
+          </span>
+        </label>
+        <div class="log-toolbar">
+          <label class="log-filter" id="diagnostics-filter">
+            Level
+            <select id="log-level">
+              <option value="all">All levels</option>
+              <option value="debug">Debug and above</option>
+              <option value="info">Info and above</option>
+              <option value="warn">Warnings and above</option>
+              <option value="error">Errors only</option>
+            </select>
+          </label>
+          <div class="row-actions">
+            <button type="button" class="btn btn-ghost" id="btn-log-refresh">Refresh</button>
+            <button type="button" class="btn btn-ghost" id="btn-log-copy">Copy</button>
+            <button type="button" class="btn btn-ghost" id="btn-log-download">Download</button>
+            <button type="button" class="btn btn-ghost" id="btn-log-clear">Clear</button>
+          </div>
+        </div>
+        <p class="hint" id="log-meta"></p>
+        <pre id="log-view" class="log-view" aria-live="polite"></pre>
+        <p class="msg" id="log-msg" role="status" aria-live="polite" hidden></p>
+      </section>
+
       <section class="card muted small">
         <h2>How sync works</h2>
         <ol>

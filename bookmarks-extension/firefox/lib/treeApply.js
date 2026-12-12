@@ -23,7 +23,7 @@ import {
   MENU_MIRROR_TITLE,
 } from './folderCodec.js';
 import { getRootIds } from './treeCollect.js';
-import { debugWarn } from './debugLog.js';
+import { debugWarn, log } from './debugLog.js';
 
 /** Default: yield after this many bookmark API mutations. */
 const DEFAULT_YIELD_EVERY = 25;
@@ -547,6 +547,7 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
   let removed = 0;
   let skipped = 0;
   let ops = 0;
+  let movesApplied = 0;
 
   /** @type {Map<string, { localId: string, position: number, folderFirst: number, title: string, serverId: string }[]>} */
   const placements = new Map();
@@ -686,9 +687,12 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
         await chrome.bookmarks.update(node.id, { title: sb.title || 'Folder' });
         ops += 1;
       }
-      const moved = await moveToParentIfNeeded(node.id, parentId, node);
-      if (moved) ops += 1;
-      if (needsTitle || moved) updated += 1;
+      const movedParent = await moveToParentIfNeeded(node.id, parentId, node);
+      if (movedParent) {
+        ops += 1;
+        movesApplied += 1;
+      }
+      if (needsTitle || movedParent) updated += 1;
       else skipped += 1;
       await maybeYield(ops, yieldEvery);
     }
@@ -702,7 +706,6 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
       skipped += 1;
       debugWarn('treeApply', 'apply folder failed', {
         id: sb?.id,
-        title: sb?.title,
         err: String(err?.message || err),
       });
     }
@@ -778,9 +781,12 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
         });
         ops += 1;
       }
-      const moved = await moveToParentIfNeeded(node.id, parentId, node);
-      if (moved) ops += 1;
-      if (needsUpdate || moved) updated += 1;
+      const movedParent = await moveToParentIfNeeded(node.id, parentId, node);
+      if (movedParent) {
+        ops += 1;
+        movesApplied += 1;
+      }
+      if (needsUpdate || movedParent) updated += 1;
       else skipped += 1;
       await maybeYield(ops, yieldEvery);
     }
@@ -793,7 +799,6 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
       skipped += 1;
       debugWarn('treeApply', 'apply bookmark failed', {
         id: sb?.id,
-        url: sb?.url,
         err: String(err?.message || err),
       });
     }
@@ -847,8 +852,17 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
   // real order once every child exists.
   for (const [parentId, items] of placements) {
     const moves = await orderChildren(parentId, orderedLocalIds(items), countMove);
+    movesApplied += moves;
     updated += moves;
   }
+
+  log.info('treeApply', 'apply done', {
+    created,
+    updated,
+    moved: movesApplied,
+    removed,
+    skipped,
+  });
 
   return {
     created,

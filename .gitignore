@@ -21,4 +21,5 @@ bookmarks-extension/STORE-SUBMIT.md
 dist/STORE-SUBMIT-*.txt
 # Local code review notes
 docs/CODE-REVIEW.md
+docs/extension-logging-plan.md
 

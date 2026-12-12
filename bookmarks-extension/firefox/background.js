@@ -11,6 +11,10 @@ import {
   isSuppressingLocalChangeHooks,
   registerChangeBasedCanceller,
 } from './lib/sync.js';
+import { createRunId, initDebugLog, log, setRunId } from './lib/debugLog.js';
+
+initDebugLog();
+log.info('bg', 'service worker start');
 
 const ALARM_NAME = 'bookmarks-sync-auto';
 const CHANGE_DEBOUNCE_MS = 2500;
@@ -29,7 +33,7 @@ async function setBadge(text, color = '#0d9488') {
     await chrome.action.setBadgeBackgroundColor({ color });
   } catch (err) {
     // Badge APIs can fail in some contexts; not fatal
-    console.debug('[bookmarks-sync:bg] setBadge failed', String(err));
+    log.debug('bg', 'setBadge failed', { name: err?.name || 'Error' });
   }
 }
 
@@ -44,7 +48,7 @@ async function notify(title, message) {
       priority: 0,
     });
   } catch (err) {
-    console.debug('[bookmarks-sync:bg] notify failed', String(err));
+    log.debug('bg', 'notify failed', { name: err?.name || 'Error' });
   }
 }
 
@@ -62,20 +66,57 @@ export async function scheduleAutoSync() {
   });
 }
 
+function resultCounts(result) {
+  const server = result?.server || {};
+  const apply = result?.localApply || {};
+  return {
+    strategy: result?.strategy || null,
+    reason: result?.reason || null,
+    localCount: result?.localCount ?? null,
+    serverCreated: server.created ?? null,
+    serverUpdated: server.updated ?? null,
+    serverDeleted: server.deleted ?? null,
+    conflicts: server.conflicts ?? null,
+    appliedCreated: apply.created ?? null,
+    appliedUpdated: apply.updated ?? null,
+    appliedRemoved: apply.removed ?? null,
+  };
+}
+
 async function handleSync(opts = {}) {
+  const trigger = opts.reason || 'manual';
   if (syncRunning) {
+    log.info('bg', 'sync skipped', { reason: 'running', trigger });
     return { ok: false, error: 'Sync already in progress' };
   }
+  const runId = createRunId();
+  const started = Date.now();
   syncRunning = true;
+  setRunId(runId);
+  log.info('bg', 'sync start', {
+    reason: trigger,
+    strategy: opts.strategy || null,
+    force: Boolean(opts.force),
+    replace: Boolean(opts.replace),
+    confirmDestructive: Boolean(opts.confirmDestructive),
+  });
   await setBadge('…', '#64748b');
   try {
     const result = await runSync(opts);
     await setBadge('✓', '#0d9488');
     setTimeout(() => setBadge(''), 4000);
+    log.info('bg', 'sync end', { ok: true, ms: Date.now() - started, ...resultCounts(result) });
     return { ok: true, result };
   } catch (err) {
     await setBadge('!', '#dc2626');
     const message = err?.message || String(err);
+    log.error('bg', 'sync end', {
+      ok: false,
+      ms: Date.now() - started,
+      code: err?.code || null,
+      status: err?.status ?? null,
+      name: err?.name || 'Error',
+    });
     if (opts.notifyOnError && err?.code !== 'destructive_refused') {
       await notify('Bookmarks Sync failed', message);
     } else if (opts.notifyOnError && err?.code === 'destructive_refused') {
@@ -89,20 +130,42 @@ async function handleSync(opts = {}) {
     };
   } finally {
     syncRunning = false;
+    setRunId(null);
   }
 }
 
 function scheduleChangeBasedSync() {
-  if (isSuppressingLocalChangeHooks() || syncRunning) return;
+  if (isSuppressingLocalChangeHooks()) {
+    log.debug('bg', 'bookmark event skipped', { reason: 'suppressed' });
+    return;
+  }
+  if (syncRunning) {
+    log.debug('bg', 'bookmark event skipped', { reason: 'running' });
+    return;
+  }
 
   clearTimeout(changeDebounceTimer);
   changeDebounceTimer = setTimeout(async () => {
-    if (isSuppressingLocalChangeHooks() || syncRunning) return;
+    if (isSuppressingLocalChangeHooks()) {
+      log.debug('bg', 'bookmark event skipped', { reason: 'suppressed' });
+      return;
+    }
+    if (syncRunning) {
+      log.debug('bg', 'bookmark event skipped', { reason: 'running' });
+      return;
+    }
     const settings = await getSettings();
-    if (!settings.syncOnChange) return;
-    if (!settings.apiBaseUrl || !settings.apiKey) return;
+    if (!settings.syncOnChange) {
+      log.debug('bg', 'bookmark event skipped', { reason: 'disabled' });
+      return;
+    }
+    if (!settings.apiBaseUrl || !settings.apiKey) {
+      log.debug('bg', 'bookmark event skipped', { reason: 'unconfigured' });
+      return;
+    }
     await handleSync({ reason: 'change', notifyOnError: false });
   }, CHANGE_DEBOUNCE_MS);
+  log.debug('bg', 'bookmark debounce scheduled', { delayMs: CHANGE_DEBOUNCE_MS });
 }
 
 function onBookmarkEvent() {
@@ -123,29 +186,48 @@ try {
   // ignore unsupported browsers
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async (details) => {
+  log.info('bg', 'installed', { reason: details?.reason || 'unknown' });
   await scheduleAutoSync();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  log.info('bg', 'startup');
   await scheduleAutoSync();
   const settings = await getSettings();
   if (settings.syncOnStartup && settings.apiBaseUrl && settings.apiKey) {
+    log.info('bg', 'startup sync queued');
     // slight delay so the profile finishes loading bookmarks
     setTimeout(() => {
       handleSync({ reason: 'startup', notifyOnError: true });
     }, 3000);
+  } else {
+    log.info('bg', 'startup sync skipped', {
+      reason: settings.syncOnStartup ? 'unconfigured' : 'disabled',
+    });
   }
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name !== ALARM_NAME) return;
+  if (alarm?.name !== ALARM_NAME) {
+    log.debug('bg', 'alarm ignored', { name: alarm?.name || '' });
+    return;
+  }
+  log.info('bg', 'alarm fired', { name: alarm.name });
   const settings = await getSettings();
-  if (!settings.timeBasedSync) return;
+  if (!settings.timeBasedSync) {
+    log.info('bg', 'alarm skipped', { reason: 'disabled' });
+    return;
+  }
   await handleSync({ reason: 'schedule', notifyOnError: true });
 });
 
+function messageType(message) {
+  return typeof message?.type === 'string' ? message.type.slice(0, 40) : 'unknown';
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  log.debug('bg', 'message', { type: messageType(message) });
   (async () => {
     try {
       if (message?.type === 'SYNC_NOW') {
@@ -203,8 +285,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ ok: true });
         return;
       }
+      log.debug('bg', 'unknown message', { type: messageType(message) });
       sendResponse({ ok: false, error: 'Unknown message type' });
     } catch (err) {
+      log.error('bg', 'message failed', {
+        type: messageType(message),
+        name: err?.name || 'Error',
+        code: err?.code || null,
+        status: err?.status ?? null,
+      });
       sendResponse({ ok: false, error: err?.message || String(err) });
     }
   })();

@@ -1,4 +1,7 @@
 import { getClientInfo } from '../lib/clientInfo.js';
+import { initDebugLog, log } from '../lib/debugLog.js';
+
+initDebugLog();
 import { formatDateTime } from '../lib/formatDateTime.js';
 import {
   browserLabel,
@@ -153,6 +156,20 @@ async function runSync({ confirmDestructive = false } = {}) {
       confirmDestructive,
     });
 
+    log.info('popup', 'manual sync', {
+      ok: Boolean(res?.ok),
+      code: res?.code || (res?.ok ? null : 'error'),
+      strategy: res?.result?.strategy || null,
+      localCount: res?.result?.localCount ?? null,
+      conflicts: res?.result?.server?.conflicts ?? null,
+      serverCreated: res?.result?.server?.created ?? null,
+      serverUpdated: res?.result?.server?.updated ?? null,
+      serverDeleted: res?.result?.server?.deleted ?? null,
+      appliedCreated: res?.result?.localApply?.created ?? null,
+      appliedUpdated: res?.result?.localApply?.updated ?? null,
+      appliedRemoved: res?.result?.localApply?.removed ?? null,
+    });
+
     if (!res?.ok && res?.code === 'destructive_refused' && !confirmDestructive) {
       const detail =
         res.error ||
@@ -178,6 +195,10 @@ async function runSync({ confirmDestructive = false } = {}) {
     }
   } catch (err) {
     hideFailsafe();
+    log.error('popup', 'manual sync failed', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+    });
     showLog(err?.message || String(err), 'error');
   } finally {
     setBusy(false);
@@ -213,6 +234,12 @@ el.btnTest.addEventListener('click', async () => {
   showLog('Testing connection…');
   try {
     const res = await chrome.runtime.sendMessage({ type: 'TEST_CONNECTION' });
+    log.info('popup', 'test connection', {
+      ok: Boolean(res?.ok),
+      health: res?.result?.health?.status || null,
+      auth: Boolean(res?.result?.auth),
+      bookmarkCount: res?.result?.auth?.bookmarkCount ?? null,
+    });
     if (!res?.ok) {
       showLog(res?.error || 'Connection test failed', 'error');
     } else {
@@ -229,6 +256,10 @@ el.btnTest.addEventListener('click', async () => {
       showLog(lines.join('\n'), 'ok');
     }
   } catch (err) {
+    log.error('popup', 'test connection failed', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+    });
     showLog(err?.message || String(err), 'error');
   } finally {
     setBusy(false);

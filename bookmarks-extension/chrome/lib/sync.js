@@ -51,7 +51,7 @@ import {
   removeLocalIds,
   snapshotFromServerBookmarks,
 } from './bookmarks.js';
-import { debugLog } from './debugLog.js';
+import { log } from './debugLog.js';
 
 /** Set by background while applying remote changes so change-hooks can ignore noise. */
 let suppressLocalChangeHooks = false;
@@ -155,7 +155,7 @@ export function formatDestructiveMessage({
     try {
       msg += ` | Last synchronized: ${formatDateTime(lastSyncAt, lastSyncAt, timeFormat)}`;
     } catch (err) {
-      debugLog('sync', 'format lastSyncAt failed', { err: String(err) });
+      log.debug('sync', 'format lastSyncAt failed', { name: err?.name || 'Error' });
       msg += ` | Last synchronized: ${lastSyncAt}`;
     }
   }
@@ -163,12 +163,42 @@ export function formatDestructiveMessage({
 }
 
 function assertLocalDestructiveOk(settings, { localCount, wouldRemove, side, lastSyncAt, confirmDestructive, timeFormat }) {
-  if (!settings.destructiveFailsafe || confirmDestructive) return;
   const total = localCount;
-  if (total < 10 || wouldRemove <= 0) return;
-  const percent = (wouldRemove / total) * 100;
   const threshold = settings.destructiveFailsafePercent || 50;
-  if (percent < threshold) return;
+  if (!settings.destructiveFailsafe || confirmDestructive) {
+    log.info('sync', 'failsafe', {
+      side,
+      decision: confirmDestructive ? 'override' : 'off',
+      wouldRemove,
+      total,
+      threshold,
+    });
+    return;
+  }
+  if (total < 10 || wouldRemove <= 0) {
+    log.info('sync', 'failsafe', { side, decision: 'skip', wouldRemove, total, threshold });
+    return;
+  }
+  const percent = (wouldRemove / total) * 100;
+  if (percent < threshold) {
+    log.info('sync', 'failsafe', {
+      side,
+      decision: 'allow',
+      percent: Math.round(percent),
+      wouldRemove,
+      total,
+      threshold,
+    });
+    return;
+  }
+  log.warn('sync', 'failsafe', {
+    side,
+    decision: 'refuse',
+    percent: Math.round(percent),
+    wouldRemove,
+    total,
+    threshold,
+  });
   throw new ApiError(
     formatDestructiveMessage({
       side,
@@ -203,6 +233,7 @@ export async function reconcileAccount(settings) {
   const server = settings.apiBaseUrl;
   const userChanged = Boolean(meta.accountUserId) && meta.accountUserId !== me.id;
   const serverChanged = Boolean(meta.accountServer) && meta.accountServer !== server;
+  log.info('sync', 'account reconcile', { userChanged, serverChanged });
   if (userChanged || serverChanged) {
     await clearSyncState();
   }
@@ -301,20 +332,50 @@ export function chunkSyncItems(items, maxBytes) {
 }
 
 export async function runSync(opts = {}) {
+  const started = Date.now();
   const settings = await getSettings();
+  log.info('sync', 'run start', {
+    reason: opts.reason || 'manual',
+    savedStrategy: settings.strategy,
+    force: Boolean(opts.force),
+    replace: Boolean(opts.replace),
+    confirmDestructive: Boolean(opts.confirmDestructive),
+  });
   if (!settings.apiBaseUrl || !settings.apiKey) {
+    log.warn('sync', 'run blocked', { reason: 'unconfigured' });
     throw new ApiError('Configure API base URL and API key in Settings');
   }
 
-  const granted = await ensureHostPermission(settings.apiBaseUrl);
+  let granted = false;
+  try {
+    granted = await ensureHostPermission(settings.apiBaseUrl);
+  } catch (err) {
+    log.info('sync', 'host permission', {
+      granted: false,
+      code: err?.code || null,
+      status: err?.status ?? null,
+    });
+    throw err;
+  }
+  log.info('sync', 'host permission', { granted: Boolean(granted) });
   if (!granted) {
     throw new ApiError('Host permission was denied for this API URL');
   }
 
   const strategy = strategyForSync(settings.strategy, opts);
+  log.info('sync', 'strategy', { saved: settings.strategy, resolved: strategy });
   const confirmDestructive = Boolean(opts.confirmDestructive);
 
-  await reconcileAccount(settings);
+  try {
+    await reconcileAccount(settings);
+  } catch (err) {
+    log.error('sync', 'account reconcile failed', {
+      code: err?.code || null,
+      status: err?.status ?? null,
+      name: err?.name || 'Error',
+    });
+    throw err;
+  }
   await saveMeta({ lastSyncStatus: 'running', lastError: null });
   cancelPendingChangeBasedSync();
   // Pre-apply suppress; extended after heavy apply below
@@ -349,15 +410,39 @@ export async function runSync(opts = {}) {
         lastSyncStatus: 'ok',
       },
     });
+    log.info('sync', 'save records', {
+      strategy,
+      hasCursor: result.syncCursor != null,
+    });
 
     // Longer suppress after heavy local rewrites (download / large merge apply)
     suppressMs = suppressMsForApply(result.localApply, strategy);
-    debugLog('sync', 'post-apply suppress', { strategy, suppressMs, localApply: result.localApply });
+    log.debug('sync', 'post-apply suppress', {
+      strategy,
+      suppressMs,
+      created: result.localApply?.created ?? null,
+      updated: result.localApply?.updated ?? null,
+      removed: result.localApply?.removed ?? null,
+    });
     setSuppressLocalChangeHooks(true, suppressMs);
     cancelPendingChangeBasedSync();
 
+    log.info('sync', 'run end', {
+      strategy,
+      reason: result.reason,
+      ms: Date.now() - started,
+      localCount: result.localCount ?? null,
+      conflicts: result.server?.conflicts ?? null,
+    });
     return result;
   } catch (err) {
+    log.error('sync', 'run failed', {
+      strategy,
+      ms: Date.now() - started,
+      code: err?.code || null,
+      status: err?.status ?? null,
+      name: err?.name || 'Error',
+    });
     const message = err?.message || String(err);
     await saveMeta({
       lastSyncStatus: 'error',
@@ -390,6 +475,7 @@ function protectServerIdsFromConflicts(conflicts) {
 
 async function runMergeStrategy(settings, opts = {}) {
   const local = await collectLocalBookmarks();
+  log.info('sync', 'collect local', { strategy: 'merge', count: local.length });
   const idMap = await getIdMap();
   const meta = await getMeta();
   const snapshot = await getSyncSnapshot();
@@ -415,9 +501,23 @@ async function runMergeStrategy(settings, opts = {}) {
   const maxBytes = await readMaxSyncBytes(settings);
   const chunks = chunkSyncItems(changedPayload, maxBytes);
   if (chunks.length === 0) chunks.push([]);
+  log.info('sync', 'compute diff', {
+    strategy: 'merge',
+    changed: changedPayload.length,
+    live: livePayload.length,
+    tombstones: tombstonePayload.length,
+    chunks: chunks.length,
+  });
   const cursor = Number(meta.syncCursor) > 0 ? Math.floor(Number(meta.syncCursor)) : null;
   const responses = [];
-  for (const chunk of chunks) {
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index];
+    log.info('sync', 'push chunk', {
+      strategy: 'merge',
+      index,
+      count: chunk.length,
+      bytes: jsonBytes(chunk),
+    });
     responses.push(
       await syncBookmarks(settings, chunk, {
         replace: false,
@@ -431,6 +531,14 @@ async function runMergeStrategy(settings, opts = {}) {
     );
   }
   const serverResult = combineSyncResponses(responses);
+  log.info('sync', 'server result', {
+    strategy: 'merge',
+    created: serverResult.created,
+    updated: serverResult.updated,
+    deleted: serverResult.deleted,
+    conflicts: (serverResult.conflicts || []).length,
+    fullResync: Boolean(serverResult.fullResync),
+  });
 
   const overlay = (serverResult.conflicts || [])
     .filter((c) => c?.reason === 'server_newer' && c.server && !c.server.deletedAt)
@@ -489,6 +597,12 @@ async function runMergeStrategy(settings, opts = {}) {
         tombstonePayload.length > 0 ||
         deletedOnServer.size > 0 ||
         (serverResult.tombstones || []).length > 0);
+  log.info('sync', 'remove local missing', {
+    strategy: 'merge',
+    removeLocalMissing,
+    serverCount,
+    tombstones: deletedOnServer.size,
+  });
 
   const mergedIds = applyServerMerges(nextMap, serverResult.merges);
   nextMap = {
@@ -540,6 +654,13 @@ async function runMergeStrategy(settings, opts = {}) {
   nextMap = apply.idMap;
   apply.removed = (apply.removed || 0) + tombstoneRemoved;
   apply.ops = (apply.ops || 0) + tombstoneOps;
+  log.info('sync', 'apply', {
+    strategy: 'merge',
+    created: apply.created,
+    updated: apply.updated,
+    removed: apply.removed,
+    skipped: apply.skipped,
+  });
 
   const result = buildResult({
     local,
@@ -613,11 +734,14 @@ export function applyServerMerges(idMap, merges) {
 
 async function runDownloadStrategy(settings, opts = {}) {
   const localBefore = await collectLocalBookmarks();
+  log.info('sync', 'collect local', { strategy: 'download', count: localBefore.length });
   const list = await listAllBookmarks(settings);
   const serverBookmarks = list?.bookmarks || [];
+  log.info('sync', 'fetch server', { strategy: 'download', count: serverBookmarks.length });
   const meta = await getMeta();
 
   if (serverBookmarks.length === 0 && localBefore.length > 0) {
+    log.warn('sync', 'download aborted', { reason: 'empty-server', localCount: localBefore.length });
     throw new ApiError(
       'Download aborted: server has 0 bookmarks but this browser has local ones. ' +
         'Refusing to erase local data. Check the server or use Merge/Upload deliberately.'
@@ -635,6 +759,13 @@ async function runDownloadStrategy(settings, opts = {}) {
       confirmDestructive: Boolean(opts.confirmDestructive),
       timeFormat: meta.serverTimeFormat,
     });
+  } else {
+    log.info('sync', 'failsafe', {
+      side: 'local',
+      decision: 'skip',
+      wouldRemove: localCount,
+      total: localCount,
+    });
   }
 
   // True "replace local with server": wipe managed roots, reset maps, then recreate.
@@ -648,6 +779,7 @@ async function runDownloadStrategy(settings, opts = {}) {
     meta: { syncCursor: null, lastSyncAt: null },
   });
   const wiped = await clearManagedBookmarkRoots();
+  log.info('sync', 'wipe local', { strategy: 'download', removed: wiped });
 
   const apply = await applyServerBookmarks(
     serverBookmarks,
@@ -658,6 +790,13 @@ async function runDownloadStrategy(settings, opts = {}) {
       matchByUrl: false, // clean tree; no local siblings to match
     }
   );
+  log.info('sync', 'apply', {
+    strategy: 'download',
+    created: apply.created,
+    updated: apply.updated,
+    removed: wiped + (apply.removed || 0),
+    skipped: apply.skipped,
+  });
   const lastSyncAt = list?.serverTime || new Date().toISOString();
   return {
     at: lastSyncAt,
@@ -692,7 +831,11 @@ async function readMaxSyncBytes(settings) {
     const info = await getInfo(settings);
     if (Number(info?.maxSyncSizeBytes) > 0) maxBytes = Number(info.maxSyncSizeBytes);
   } catch (err) {
-    debugLog('sync', 'info size limit unavailable', { err: String(err?.message || err) });
+    log.debug('sync', 'info size limit unavailable', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+      status: err?.status ?? null,
+    });
   }
   return maxBytes;
 }
@@ -707,6 +850,11 @@ async function readMaxSyncBytes(settings) {
 async function pushUpload(settings, payload, opts) {
   const chunks = chunkSyncItems(payload, opts.maxBytes);
   if (chunks.length <= 1) {
+    log.info('sync', 'push upload', {
+      mode: 'replace',
+      count: payload.length,
+      bytes: jsonBytes(payload),
+    });
     return syncBookmarks(settings, payload, {
       replace: true,
       force: true,
@@ -722,9 +870,19 @@ async function pushUpload(settings, payload, opts) {
     const head = await listBookmarks(settings, { pageSize: 1 });
     if (Number(head?.syncCursor) > 0) cursor = Math.floor(Number(head.syncCursor));
   } catch (err) {
-    debugLog('sync', 'upload cursor unavailable', { err: String(err?.message || err) });
+    log.debug('sync', 'upload cursor unavailable', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+      status: err?.status ?? null,
+    });
   }
 
+  log.info('sync', 'push upload', {
+    mode: 'chunked',
+    chunks: chunks.length,
+    count: payload.length,
+    bytes: jsonBytes(payload),
+  });
   const responses = [];
   for (const chunk of chunks) {
     const response = await syncBookmarks(settings, chunk, {
@@ -761,7 +919,9 @@ async function pushUpload(settings, payload, opts) {
       deletedAt: now,
       updatedAt: now,
     }));
-  for (const chunk of chunkSyncItems(tombs, opts.maxBytes)) {
+  const tombChunks = chunkSyncItems(tombs, opts.maxBytes);
+  log.info('sync', 'push tombstones', { count: tombs.length, chunks: tombChunks.length });
+  for (const chunk of tombChunks) {
     const response = await syncBookmarks(settings, chunk, {
       replace: false,
       force: true,
@@ -787,7 +947,9 @@ async function pushUpload(settings, payload, opts) {
 
 async function runUploadStrategy(settings, opts = {}) {
   const local = await collectLocalBookmarks();
+  log.info('sync', 'collect local', { strategy: 'upload', count: local.length });
   if (local.length === 0) {
+    log.warn('sync', 'upload aborted', { reason: 'empty-local' });
     throw new ApiError(
       'Upload aborted: this browser has 0 bookmarks. Refusing to wipe the server library.'
     );
@@ -798,6 +960,11 @@ async function runUploadStrategy(settings, opts = {}) {
     bumpAll: true,
     emitTombstones: false,
   });
+  log.info('sync', 'compute diff', {
+    strategy: 'upload',
+    count: payload.length,
+    bytes: jsonBytes(payload),
+  });
 
   // Upload uses force=true (server failsafe skipped); still pre-check via list when possible
   if (settings.destructiveFailsafe && !opts.confirmDestructive) {
@@ -807,7 +974,18 @@ async function runUploadStrategy(settings, opts = {}) {
       const clientIds = new Set(payload.map((p) => p.id));
       const serverIds = (list?.bookmarks || []).map((b) => b.id);
       const wouldDelete = serverIds.filter((id) => !clientIds.has(id)).length;
-      if (serverCount >= 10 && wouldDelete / serverCount >= (settings.destructiveFailsafePercent || 50) / 100) {
+      const threshold = settings.destructiveFailsafePercent || 50;
+      const percent = serverCount > 0 ? (wouldDelete / serverCount) * 100 : 0;
+      const refuse = serverCount >= 10 && percent >= threshold;
+      log.info('sync', 'failsafe', {
+        side: 'server',
+        decision: refuse ? 'refuse' : 'allow',
+        percent: Math.round(percent),
+        wouldRemove: wouldDelete,
+        total: serverCount,
+        threshold,
+      });
+      if (refuse) {
         const meta = await getMeta();
         throw new ApiError(
           formatDestructiveMessage({
@@ -833,10 +1011,22 @@ async function runUploadStrategy(settings, opts = {}) {
       }
     } catch (err) {
       if (err?.code === 'destructive_refused') throw err;
+      log.warn('sync', 'failsafe', {
+        side: 'server',
+        decision: 'unreadable',
+        name: err?.name || 'Error',
+        code: err?.code || null,
+        status: err?.status ?? null,
+      });
       throw new ApiError(
         `Upload aborted: could not read the server library to check how many bookmarks would be deleted. ${err?.message || err}`
       );
     }
+  } else {
+    log.info('sync', 'failsafe', {
+      side: 'server',
+      decision: opts.confirmDestructive ? 'override' : 'off',
+    });
   }
 
   const maxBytes = await readMaxSyncBytes(settings);
@@ -861,6 +1051,13 @@ async function runUploadStrategy(settings, opts = {}) {
   });
 
   nextMap = apply.idMap;
+  log.info('sync', 'apply', {
+    strategy: 'upload',
+    created: apply.created,
+    updated: apply.updated,
+    removed: apply.removed,
+    skipped: apply.skipped,
+  });
 
   const result = buildResult({
     local,

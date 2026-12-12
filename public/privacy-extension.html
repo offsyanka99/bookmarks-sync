@@ -37,7 +37,7 @@
     <h1>Privacy Policy — Bookmarks Sync</h1>
     <p class="meta">
       Browser extension (Chrome, Brave, Firefox)<br />
-      Last updated: 15 July 2026<br />
+      Last updated: 12 December 2026<br />
       Project:
       <a href="https://github.com/offsyanka99/bookmarks-sync"
         >github.com/offsyanka99/bookmarks-sync</a
@@ -78,13 +78,25 @@
         browser name, extension version) sent only to your configured server
         for its own logs.
       </li>
+      <li>
+        <strong>Diagnostic logs (optional)</strong> — off unless you enable
+        “Debug logging” in the extension options. The extension then stores a
+        local log of sync steps (counts, ids, durations, HTTP status codes, and
+        error codes) in this browser’s extension storage. Error entries are
+        stored even when debug logging is off. Logs are not sent to your server
+        or to the extension developer unless you copy or download them
+        yourself. They do not include your API key, bookmark URLs, or bookmark
+        titles. A downloaded report includes the API base URL you configured
+        and the extension version, and it still omits the API key.
+      </li>
     </ul>
 
     <h2>Where data goes</h2>
     <ul>
       <li>
-        <strong>On this device:</strong> settings and keys in Chrome/Firefox
-        extension storage.
+        <strong>On this device:</strong> settings, the API key, and optional
+        diagnostic logs in Chrome/Firefox extension storage. Logs stay on this
+        device unless you copy or download them.
       </li>
       <li>
         <strong>On the network:</strong> only to the API base URL
@@ -104,6 +116,7 @@
       <li>
         We do not ship built-in analytics or crash reporting to third parties.
       </li>
+      <li>We do not upload diagnostic logs automatically.</li>
     </ul>
 
     <h2>Permissions and network access</h2>

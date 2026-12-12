@@ -3,7 +3,7 @@
  */
 
 import { clientHeaders } from './clientInfo.js';
-import { debugLog, debugWarn } from './debugLog.js';
+import { log } from './debugLog.js';
 
 const RETRY_MAX = 3;
 const RETRY_BASE_MS = 300;
@@ -57,17 +57,44 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** Path only. Query values (page tokens, cursors) stay out of the log. */
+function pathForLog(label) {
+  const raw = String(label || '');
+  const q = raw.indexOf('?');
+  return q === -1 ? raw : raw.slice(0, q);
+}
+
+function networkErrorCategory(err) {
+  const name = String(err?.name || '');
+  const msg = String(err?.message || err || '');
+  if (/abort/i.test(name) || /abort/i.test(msg)) return 'abort';
+  if (/timeout/i.test(name) || /timeout/i.test(msg)) return 'timeout';
+  if (isFirefox() && /NetworkError|Failed to fetch/i.test(msg)) return 'firefox-network';
+  if (/Failed to fetch|NetworkError|network|fetch/i.test(msg)) return 'network';
+  return 'network';
+}
+
 /**
  * Transient network / 5xx / 429 failures are retried with exponential backoff.
  * @param {() => Promise<Response>} fn
- * @param {{ max?: number, label?: string }} [opts]
+ * @param {{ max?: number, label?: string, method?: string }} [opts]
  */
 async function withRetry(fn, opts = {}) {
   const max = opts.max ?? RETRY_MAX;
+  const path = pathForLog(opts.label);
+  const method = opts.method || null;
   let lastErr;
   for (let attempt = 1; attempt <= max; attempt += 1) {
+    const started = Date.now();
     try {
       const res = await fn();
+      log.debug('api', 'request', {
+        method,
+        path,
+        status: res?.status ?? null,
+        ms: Date.now() - started,
+        attempt,
+      });
       // Retry server overload / gateway blips (not 4xx client errors)
       if (
         res &&
@@ -75,10 +102,11 @@ async function withRetry(fn, opts = {}) {
         attempt < max
       ) {
         const delay = RETRY_BASE_MS * 2 ** (attempt - 1);
-        debugLog('api', `retry HTTP ${res.status}`, {
+        log.debug('api', 'retry http', {
+          status: res.status,
           attempt,
           delay,
-          label: opts.label,
+          path,
         });
         await sleep(delay);
         continue;
@@ -86,13 +114,17 @@ async function withRetry(fn, opts = {}) {
       return res;
     } catch (err) {
       lastErr = err;
-      if (attempt >= max) break;
+      const category = networkErrorCategory(err);
+      if (attempt >= max) {
+        log.warn('api', 'network error', { method, path, attempt, category });
+        break;
+      }
       const delay = RETRY_BASE_MS * 2 ** (attempt - 1);
-      debugLog('api', 'retry network error', {
+      log.debug('api', 'retry network error', {
         attempt,
         delay,
-        err: String(err?.message || err),
-        label: opts.label,
+        category,
+        path,
       });
       await sleep(delay);
     }
@@ -144,6 +176,7 @@ export async function apiFetch(settings, path, options = {}) {
     res = await withRetry(() => fetch(url, init), {
       max: retries,
       label: path,
+      method: init.method,
     });
   } catch (err) {
     throw new ApiError(networkErrorHint(apiBaseUrl, err?.message || String(err)), {
@@ -333,7 +366,7 @@ export async function hasHostPermission(apiBaseUrl) {
     }
     return false;
   } catch (err) {
-    debugWarn('api', 'hasHostPermission failed', { err: String(err) });
+    log.warn('api', 'hasHostPermission failed', err);
     return false;
   }
 }
@@ -392,6 +425,7 @@ export async function probeHealth(apiBaseUrl) {
     res = await withRetry(() => fetch(url, { method: 'GET', cache: 'no-store' }), {
       max: RETRY_MAX,
       label: '/health',
+      method: 'GET',
     });
   } catch (err) {
     throw new ApiError(networkErrorHint(apiBaseUrl, err?.message || String(err)), {
