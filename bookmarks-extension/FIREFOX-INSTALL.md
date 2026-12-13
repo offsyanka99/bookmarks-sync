@@ -14,12 +14,8 @@ For a **permanent** install that **survives restarts** and **keeps Options** (AP
 A **signed** release package is under `dist/`:
 
 ```text
-dist/bookmarks-sync-firefox-1.2.3.xpi   # Mozilla-signed 1.2.3
+dist/bookmarks-sync-firefox-1.2.5.xpi   # Mozilla-signed 1.2.5
 dist/bookmarks-sync-firefox.xpi         # stable name, same signed bytes
-dist/bookmarks-sync-firefox-1.2.2.xpi   # previous signed release
-dist/bookmarks-sync-firefox-1.1.3.xpi   # older signed release
-dist/bookmarks-sync-firefox-1.1.1.xpi   # older signed release
-dist/bookmarks-sync-firefox-1.1.0.xpi   # older signed release
 ```
 
 AMO may also name downloads like `befd3a8e446247cfa279-1.1.3.xpi` — same signed bytes; prefer the names above in the repo.
@@ -33,7 +29,7 @@ Unsigned rebuilds only work on Developer Edition / Nightly (Option A) or after y
 1. Download the `.xpi` from the repo (`dist/` on GitHub, or your clone).
 2. Open Firefox → `about:addons`.
 3. Gear icon ⚙ → **Install Add-on From File…**
-4. Choose `dist/bookmarks-sync-firefox-1.2.3.xpi` (or `dist/bookmarks-sync-firefox.xpi`).
+4. Choose `dist/bookmarks-sync-firefox-1.2.5.xpi` (or `dist/bookmarks-sync-firefox.xpi`).
 5. Confirm permissions → **Options** → API base URL + API key → **Save** (allow host access for that origin).
 6. **Test connection** → **Sync now** from the toolbar popup.
 
@@ -52,14 +48,14 @@ Source and lint are ready. Signing requires **your** AMO credentials (not stored
 
 | Check | Status |
 |---|---|
-| Manifest version | `1.2.3` |
+| Manifest version | `1.2.5` |
 | Gecko id | `bookmarks-sync@offsyanka99.github.io` |
 | `data_collection_permissions` | `bookmarksInfo` (AMO requirement) |
 | `strict_min_version` (desktop) | `140.0` (required with `data_collection_permissions`) |
 | `gecko_android.strict_min_version` | `142.0` |
 | Host access | `optional_host_permissions` only (no required `host_permissions`) |
 | `web-ext lint` | `npm run ext:lint-firefox` → 0 errors |
-| Signed release in repo | `dist/bookmarks-sync-firefox-1.2.3.xpi` (+ stable `dist/bookmarks-sync-firefox.xpi`) |
+| Signed release in repo | `dist/bookmarks-sync-firefox-1.2.5.xpi` (+ stable `dist/bookmarks-sync-firefox.xpi`) |
 | Rebuild unsigned | `npm run ext:pack-firefox` (re-sign before shipping) |
 
 ### 2. AMO API credentials (one-time)
@@ -90,14 +86,14 @@ This will:
 3. Write:
 
 ```text
-dist/bookmarks-sync-firefox-1.2.3.xpi
+dist/bookmarks-sync-firefox-1.2.5.xpi
 dist/bookmarks-sync-firefox.xpi
 ```
 
 Confirm the file is signed:
 
 ```bash
-unzip -l dist/bookmarks-sync-firefox-1.2.3.xpi | grep META-INF/mozilla.rsa
+unzip -l dist/bookmarks-sync-firefox-1.2.5.xpi | grep META-INF/mozilla.rsa
 ```
 
 ### 4. Optional — public AMO listing
@@ -114,6 +110,15 @@ Then finish listing text / review in the [AMO developer hub](https://addons.mozi
 2. Commit the **signed** XPIs under `dist/` (and this doc if version notes changed).
 3. Users update via **Install Add-on From File** with the same gecko id (settings kept).
 
+### What’s new in 1.2.5
+
+- Saving a bookmark keeps it where you put it
+- Rearranging bookmarks inside a folder keeps that order
+- A sync no longer moves the changed bookmarks to the front of the folder
+- Needs Bookmarks Sync server **1.3.2**
+
+Mozilla-signed **1.2.5** is `dist/bookmarks-sync-firefox-1.2.5.xpi` and `dist/bookmarks-sync-firefox.xpi`.
+
 ### What’s new in 1.2.3
 
 - Optional diagnostic log on this device (Options → Diagnostics), off by default
@@ -122,7 +127,7 @@ Then finish listing text / review in the [AMO developer hub](https://addons.mozi
 - Logs stay on this device and are not uploaded
 - Needs Bookmarks Sync server **1.3.2**
 
-Mozilla-signed **1.2.3** is `dist/bookmarks-sync-firefox-1.2.3.xpi` and `dist/bookmarks-sync-firefox.xpi`.
+Mozilla-signed **1.2.3** was the previous release. It is no longer in `dist/`.
 
 ### What’s new in 1.2.2
 
@@ -132,7 +137,7 @@ Mozilla-signed **1.2.3** is `dist/bookmarks-sync-firefox-1.2.3.xpi` and `dist/bo
 - The host prompt asks only for the API origin. Two folders with the same name stay separate
 - Notes, favicon, and tags are kept when the server is **1.3.2**
 
-Mozilla-signed **1.2.2** remains `dist/bookmarks-sync-firefox-1.2.2.xpi`.
+Mozilla-signed **1.2.2** was replaced by later signed releases and is no longer in `dist/`.
 
 ### What’s new in 1.2.1
 
@@ -176,8 +181,8 @@ From the **repo root**:
 
 ```bash
 npm run ext:pack-firefox
-# → dist/bookmarks-sync-firefox-1.2.3.xpi  (unsigned — overwrites the signed file)
-# → dist/bookmarks-sync-firefox.xpi        (same unsigned bytes — restore the signed 1.2.3 afterward)
+# → dist/bookmarks-sync-firefox-1.2.5.xpi  (unsigned — overwrites the signed file)
+# → dist/bookmarks-sync-firefox.xpi        (same unsigned bytes — restore the signed 1.2.5 afterward)
 ```
 
 ```bash

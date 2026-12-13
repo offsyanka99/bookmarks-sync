@@ -1,6 +1,6 @@
 # Bookmarks Sync — Browser Extensions
 
-**Extension package version:** `1.2.3` (Chrome / Firefox source). Server is versioned separately (`package.json`, currently **1.3.2**).
+**Extension package version:** `1.2.5` (Chrome / Firefox source). Server is versioned separately (`package.json`, currently **1.3.2**).
 
 Manifest **V3** extensions for **Chrome**, **Brave**, and **Firefox**. Each browser has its **own folder** with a correct `manifest.json` (Chromium and Firefox disagree on `background`).
 
@@ -83,12 +83,12 @@ Packaging / re-publish for the store: **[CHROME-STORE.md](./CHROME-STORE.md)**
 Temporary add-ons are **deleted when Firefox quits**. For a real install on **release Firefox**, use a **Mozilla-signed** `.xpi` (same extension id):
 
 ```text
-dist/bookmarks-sync-chrome-1.2.3.zip    # current Chrome package
-dist/bookmarks-sync-firefox-1.2.3.xpi   # Mozilla-signed Firefox 1.2.3
+dist/bookmarks-sync-chrome-1.2.5.zip    # current Chrome package
+dist/bookmarks-sync-firefox-1.2.5.xpi   # Mozilla-signed Firefox 1.2.5
 dist/bookmarks-sync-firefox.xpi         # stable name, same signed bytes
 ```
 
-`about:addons` → gear → **Install Add-on From File…** → choose `dist/bookmarks-sync-firefox-1.2.3.xpi` on release Firefox.
+`about:addons` → gear → **Install Add-on From File…** → choose `dist/bookmarks-sync-firefox-1.2.5.xpi` on release Firefox.
 
 ### Firefox — temporary (dev only)
 
@@ -134,9 +134,9 @@ bookmarks-extension/
 | Guard chrome ↔ firefox | `npm run ext:check` |
 | Install Chrome (users) | [Chrome Web Store](https://chromewebstore.google.com/detail/bookmarks-sync/ndiehbfpikbmhdgffcfohoeojlmfbpal) |
 | Pack Chrome store ZIP | `npm run ext:pack-chrome` → `dist/bookmarks-sync-chrome-*.zip` — see [CHROME-STORE.md](./CHROME-STORE.md) |
-| Pack unsigned Firefox `.xpi` | `npm run ext:pack-firefox` → overwrites `dist/bookmarks-sync-firefox.xpi` (restore the signed 1.2.3 file afterward) |
-| Install Firefox (signed) | **`dist/bookmarks-sync-firefox-1.2.3.xpi`** (Mozilla-signed **1.2.3**) |
-| Install Chrome (unpacked / store zip) | **`dist/bookmarks-sync-chrome-1.2.3.zip`** |
+| Pack unsigned Firefox `.xpi` | `npm run ext:pack-firefox` → overwrites `dist/bookmarks-sync-firefox.xpi` (restore the signed 1.2.5 file afterward) |
+| Install Firefox (signed) | **`dist/bookmarks-sync-firefox-1.2.5.xpi`** (Mozilla-signed **1.2.5**) |
+| Install Chrome (unpacked / store zip) | **`dist/bookmarks-sync-chrome-1.2.5.zip`** |
 | Load Chromium (dev) | Unpacked → **`chrome/`** |
 | Load Firefox (dev) | Temporary add-on → **`firefox/`** |
 

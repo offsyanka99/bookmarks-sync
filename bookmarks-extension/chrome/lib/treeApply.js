@@ -193,25 +193,85 @@ async function orderChildren(parentId, orderedIds, onMove) {
 }
 
 /**
+ * @param {{ localId: string, position: number, folderFirst: number, title: string, serverId: string }} a
+ * @param {{ localId: string, position: number, folderFirst: number, title: string, serverId: string }} b
+ */
+function comparePlacement(a, b) {
+  if (a.position !== b.position) return a.position - b.position;
+  if (a.folderFirst !== b.folderFirst) return a.folderFirst - b.folderFirst;
+  const title = a.title.localeCompare(b.title);
+  if (title) return title;
+  return a.serverId.localeCompare(b.serverId);
+}
+
+/**
+ * Sibling order to write for one parent.
+ *
+ * Returned bookmarks go to their stored index among the siblings the server
+ * did not mention (a delta names only new or reordered children; a full list
+ * names all of them). Stored positions do not count separators or the menu
+ * mirror, so those are kept out of the index space and pinned next to a
+ * sibling the server did not mention (or the previous one for a full list).
+ *
+ * @param {{ id: string }[]} children
  * @param {{ localId: string, position: number, folderFirst: number, title: string, serverId: string }[]} items
+ * @param {(child: object) => boolean} unpositioned
  * @returns {string[]}
  */
-function orderedLocalIds(items) {
-  const sorted = [...items].sort((a, b) => {
-    if (a.position !== b.position) return a.position - b.position;
-    if (a.folderFirst !== b.folderFirst) return a.folderFirst - b.folderFirst;
-    const title = a.title.localeCompare(b.title);
-    if (title) return title;
-    return a.serverId.localeCompare(b.serverId);
-  });
+function desiredSiblingOrder(children, items, unpositioned) {
+  const fixed = new Set(children.filter(unpositioned).map((child) => String(child.id)));
+  const ids = children.map((child) => String(child.id));
+  const positioned = ids.filter((id) => !fixed.has(id));
+
+  const known = new Set(positioned);
   const seen = new Set();
-  const ids = [];
-  for (const item of sorted) {
-    if (!item.localId || seen.has(item.localId)) continue;
+  const listed = [];
+  for (const item of [...items].sort(comparePlacement)) {
+    if (!known.has(item.localId) || seen.has(item.localId)) continue;
     seen.add(item.localId);
-    ids.push(item.localId);
+    listed.push(item);
   }
-  return ids;
+
+  const order = positioned.filter((id) => !seen.has(id));
+  let floor = 0;
+  for (const item of listed) {
+    // The floor keeps listed items in sorted order when positions repeat.
+    const at = Math.min(Math.max(item.position, floor), order.length);
+    order.splice(at, 0, item.localId);
+    floor = at + 1;
+  }
+
+  const head = [];
+  const before = new Map();
+  const after = new Map();
+  const pin = (map, anchor, id) => {
+    if (!map.has(anchor)) map.set(anchor, []);
+    map.get(anchor).push(id);
+  };
+  let lastUnlisted = null;
+  let lastAny = null;
+  let carry = [];
+  for (const id of ids) {
+    if (fixed.has(id)) {
+      if (lastUnlisted) pin(after, lastUnlisted, id);
+      else carry.push({ id, prev: lastAny });
+      continue;
+    }
+    lastAny = id;
+    if (seen.has(id)) continue;
+    lastUnlisted = id;
+    for (const held of carry) pin(before, id, held.id);
+    carry = [];
+  }
+  for (const held of carry) {
+    if (held.prev) pin(after, held.prev, held.id);
+    else head.push(held.id);
+  }
+
+  return [
+    ...head,
+    ...order.flatMap((id) => [...(before.get(id) || []), id, ...(after.get(id) || [])]),
+  ];
 }
 
 /**
@@ -300,6 +360,7 @@ export function toServerPayload(localBookmarks, idMap, opts = {}) {
   // These propagate deletes to the server without relying on replace heuristics alone.
   if (emitTombstones) {
     const liveIds = new Set(payload.map((p) => p.id));
+    const liveLocalIds = new Set(payload.map((p) => p._localId).filter(Boolean));
     const liveByFolderUrl = new Map();
     for (const entry of payload) {
       if (!entry.url || entry._kind === 'folder') continue;
@@ -308,6 +369,8 @@ export function toServerPayload(localBookmarks, idMap, opts = {}) {
     }
     for (const serverId of Object.keys(snapshot)) {
       if (!serverId || liveIds.has(serverId)) continue;
+      // A second server row (e.g. another install's twin folder) mapped onto a live node.
+      if (liveLocalIds.has(serverToLocal[serverId])) continue;
       const prev = snapshot[serverId];
       if (prev && prev.url) {
         const key = `${prev.folder || ''}\0${normalizeUrl(prev.url)}`;
@@ -388,6 +451,12 @@ export async function removeLocalByServerIds(serverIds, idMap, yieldEvery = DEFA
   for (const serverId of ids) {
     const localId = serverToLocal[serverId];
     if (!localId) continue;
+    const owner = localToServer[localId];
+    if (owner && owner !== serverId) {
+      // Alias of a node another server row owns: forget the alias, keep the node.
+      delete serverToLocal[serverId];
+      continue;
+    }
     try {
       const nodes = await chrome.bookmarks.get(localId);
       const n = nodes?.[0];
@@ -805,10 +874,14 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
   }
 
   if (options.removeLocalMissing) {
+    const liveLocalIds = new Set(
+      [...activeServerIds].map((id) => serverToLocal[id]).filter(Boolean)
+    );
     const toRemove = [];
     for (const localId of Object.keys(localToServer)) {
       const serverId = localToServer[localId];
       if (activeServerIds.has(serverId)) continue;
+      if (liveLocalIds.has(localId)) continue;
       // Keep local copy when server reported a newer *live* version of this id
       if (protectServerIds.has(String(serverId))) continue;
       toRemove.push(localId);
@@ -849,9 +922,27 @@ export async function applyServerBookmarks(serverBookmarks, idMap, options = {})
 
   // Stored positions are sibling slots, often sparse and mixed with urls.
   // Create clamps them so Chromium does not throw; this pass writes the
-  // real order once every child exists.
+  // real order once every child exists. A changes-only response names only
+  // the touched siblings, so their positions stay absolute.
+  const unpositionedIn = (parentId) => (child) =>
+    child.type === 'separator' ||
+    (!roots.menuId &&
+      parentId === String(roots.otherId) &&
+      !child.url &&
+      isMenuMirrorTitle(child.title));
   for (const [parentId, items] of placements) {
-    const moves = await orderChildren(parentId, orderedLocalIds(items), countMove);
+    let kids;
+    try {
+      kids = await chrome.bookmarks.getChildren(parentId);
+    } catch (err) {
+      debugWarn('treeApply', 'reorder getChildren failed', {
+        parentId,
+        err: String(err),
+      });
+      continue;
+    }
+    const desired = desiredSiblingOrder(kids, items, unpositionedIn(parentId));
+    const moves = await orderChildren(parentId, desired, countMove);
     movesApplied += moves;
     updated += moves;
   }

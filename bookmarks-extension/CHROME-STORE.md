@@ -8,7 +8,7 @@
 |---|---|
 | **Store item ID** | `ndiehbfpikbmhdgffcfohoeojlmfbpal` |
 | **Status** | Live (Google-signed) |
-| **Current package version** | **1.2.3** |
+| **Current package version** | **1.2.5** |
 
 Chrome does **not** use a local “sign this XPI” flow like Firefox.  
 You upload a **ZIP** to the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole); Google hosts and signs the published item.
@@ -16,6 +16,19 @@ You upload a **ZIP** to the [Chrome Web Store Developer Dashboard](https://chrom
 This document is for **maintainers** updating the live listing. End users should install from the store URL above (see [README.md](./README.md)).
 
 ---
+
+## Submit update 1.2.5 (checklist)
+
+### Package ready to upload
+
+| Item | Path |
+|---|---|
+| **ZIP (upload this)** | [`dist/bookmarks-sync-chrome-1.2.5.zip`](../dist/bookmarks-sync-chrome-1.2.5.zip) |
+| Stable name (same bytes) | `dist/bookmarks-sync-chrome.zip` |
+| Manifest version | `1.2.5` |
+| Server | Bookmarks Sync **1.3.2** |
+
+What’s new: saving or rearranging a bookmark keeps that place. A sync no longer moves the changed bookmarks to the front of the folder. Needs server **1.3.2**.
 
 ## Submit update 1.2.3 (checklist)
 
@@ -104,16 +117,15 @@ Pre-generated at required sizes under [`docs/chrome-store/`](../docs/chrome-stor
 ### Dashboard steps (update)
 
 1. Open [Developer Dashboard](https://chrome.google.com/webstore/devconsole) → item **`ndiehbfpikbmhdgffcfohoeojlmfbpal`**.
-2. **Package** → **Upload new package** → select `dist/bookmarks-sync-chrome-1.2.3.zip`.
+2. **Package** → **Upload new package** → select `dist/bookmarks-sync-chrome-1.2.5.zip`.
 3. **Store listing** → upload/replace screenshots + promo tiles if desired (optional for this release).
 4. **Privacy** → confirm practices still match §4 and `docs/PRIVACY.md`. Diagnostic logs stay on the device and are not uploaded. The host prompt asks only for the configured API origin. The manifest still lists optional `http` and `https` patterns so that origin can be granted.
 5. **What's new** (this version) — paste:
 
 ```text
-• Optional diagnostic log on this device (Options → Diagnostics). Off by default
-• Errors stay in that log even when debug logging is off
-• A downloaded log omits the API key and bookmark URLs and titles. It includes the API address
-• Logs stay on this device and are not uploaded
+• Saving a bookmark keeps it where you put it
+• Rearranging bookmarks inside a folder keeps that order
+• A sync no longer moves the changed bookmarks to the front of the folder
 • Use with Bookmarks Sync server 1.3.2
 ```
 
@@ -129,7 +141,7 @@ Keep the same store item ID so user settings survive the update.
 2. Options → API URL + key → **Save** → allow host access.
 3. **Test connection** — should list `Time format: 24h` or `12h` when server is 1.2.2+.
 4. Two browsers on **Merge**: add → sync both; delete on one → sync both — delete should stick.
-5. Confirm popup footer shows **v1.2.3**. Options → Diagnostics shows the log viewer.
+5. Confirm popup footer shows **v1.2.5**. Save a bookmark in a folder and rearrange two bookmarks. After sync they stay where you put them.
 
 Do **not** load the Firefox folder into Chrome.
 
@@ -146,7 +158,7 @@ npm run ext:pack-chrome
 Creates:
 
 ```text
-dist/bookmarks-sync-chrome-1.2.3.zip   # versioned (upload this)
+dist/bookmarks-sync-chrome-1.2.5.zip   # versioned (upload this)
 dist/bookmarks-sync-chrome.zip         # same contents, stable name
 ```
 

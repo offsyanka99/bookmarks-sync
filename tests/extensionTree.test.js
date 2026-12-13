@@ -151,6 +151,338 @@ describe('extension folder identity', () => {
     assert.deepEqual(fake.titles('2'), ['Link', 'Work', 'Personal']);
   });
 
+  it('keeps a new toolbar bookmark at its saved index when only that bookmark is returned', async () => {
+    const fake = installFakeBookmarks();
+    const a = await fake.bookmarks.create({ parentId: '1', title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: '1', title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: '1', title: 'C', url: 'https://c.example/' });
+    const d = await fake.bookmarks.create({ parentId: '1', title: 'D', url: 'https://d.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [link('d', 'D', 'https://d.example/', 'toolbar:', 3, null)],
+      {
+        localToServer: { [a.id]: 'a', [b.id]: 'b', [c.id]: 'c', [d.id]: 'd' },
+        serverToLocal: { a: a.id, b: b.id, c: c.id, d: d.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: true }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['A', 'B', 'C', 'D']);
+  });
+
+  it('keeps a bookmark inserted in a toolbar folder at that index', async () => {
+    const fake = installFakeBookmarks();
+    const work = await fake.bookmarks.create({ parentId: '1', title: 'Work' });
+    const a = await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+    const added = await fake.bookmarks.create({
+      parentId: work.id,
+      title: 'New',
+      url: 'https://new.example/',
+    });
+    const b = await fake.bookmarks.create({ parentId: work.id, title: 'B', url: 'https://b.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [link('new', 'New', 'https://new.example/', 'toolbar:Work', 1, 'work')],
+      {
+        localToServer: {
+          [work.id]: 'work',
+          [a.id]: 'a',
+          [added.id]: 'new',
+          [b.id]: 'b',
+        },
+        serverToLocal: { work: work.id, a: a.id, new: added.id, b: b.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['Work']);
+    assert.deepEqual(fake.titles(work.id), ['A', 'New', 'B']);
+  });
+
+  it('moves a returned bookmark to its stored index among siblings the server omitted', async () => {
+    const fake = installFakeBookmarks();
+    const a = await fake.bookmarks.create({ parentId: '1', title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: '1', title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: '1', title: 'C', url: 'https://c.example/' });
+    const d = await fake.bookmarks.create({ parentId: '1', title: 'D', url: 'https://d.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [link('d', 'D', 'https://d.example/', 'toolbar:', 0, null)],
+      {
+        localToServer: { [a.id]: 'a', [b.id]: 'b', [c.id]: 'c', [d.id]: 'd' },
+        serverToLocal: { a: a.id, b: b.id, c: c.id, d: d.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['D', 'A', 'B', 'C']);
+  });
+
+  it('keeps a new bookmark at the end of a folder when only that bookmark is returned', async () => {
+    const fake = installFakeBookmarks();
+    const stay = await fake.bookmarks.create({ parentId: '1', title: 'Stay', url: 'https://stay.example/' });
+    const work = await fake.bookmarks.create({ parentId: '1', title: 'Work' });
+    const a = await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: work.id, title: 'B', url: 'https://b.example/' });
+    const added = await fake.bookmarks.create({
+      parentId: work.id,
+      title: 'New',
+      url: 'https://new.example/',
+    });
+
+    await treeApply.applyServerBookmarks(
+      [link('new', 'New', 'https://new.example/', 'toolbar:Work', 2, 'work')],
+      {
+        localToServer: {
+          [stay.id]: 'stay',
+          [work.id]: 'work',
+          [a.id]: 'a',
+          [b.id]: 'b',
+          [added.id]: 'new',
+        },
+        serverToLocal: {
+          stay: stay.id,
+          work: work.id,
+          a: a.id,
+          b: b.id,
+          new: added.id,
+        },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['Stay', 'Work']);
+    assert.deepEqual(fake.titles(work.id), ['A', 'B', 'New']);
+  });
+
+  it('keeps a bookmark inserted in the middle when the shifted siblings are returned too', async () => {
+    const fake = installFakeBookmarks();
+    const work = await fake.bookmarks.create({ parentId: '2', title: 'Work' });
+    const a = await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+    const added = await fake.bookmarks.create({
+      parentId: work.id,
+      title: 'New',
+      url: 'https://new.example/',
+    });
+    const b = await fake.bookmarks.create({ parentId: work.id, title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: work.id, title: 'C', url: 'https://c.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('new', 'New', 'https://new.example/', 'other:Work', 1, 'work'),
+        link('b', 'B', 'https://b.example/', 'other:Work', 2, 'work'),
+        link('c', 'C', 'https://c.example/', 'other:Work', 3, 'work'),
+      ],
+      {
+        localToServer: {
+          [work.id]: 'work',
+          [a.id]: 'a',
+          [added.id]: 'new',
+          [b.id]: 'b',
+          [c.id]: 'c',
+        },
+        serverToLocal: { work: work.id, a: a.id, new: added.id, b: b.id, c: c.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles(work.id), ['A', 'New', 'B', 'C']);
+  });
+
+  it('does not pull a swapped pair to the front of the folder', async () => {
+    const fake = installFakeBookmarks();
+    const stay = await fake.bookmarks.create({ parentId: '1', title: 'Stay', url: 'https://stay.example/' });
+    const work = await fake.bookmarks.create({ parentId: '1', title: 'Work' });
+    const a = await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: work.id, title: 'B', url: 'https://b.example/' });
+    const d = await fake.bookmarks.create({ parentId: work.id, title: 'D', url: 'https://d.example/' });
+    const c = await fake.bookmarks.create({ parentId: work.id, title: 'C', url: 'https://c.example/' });
+    assert.deepEqual(fake.titles(work.id), ['A', 'B', 'D', 'C']);
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('d', 'D', 'https://d.example/', 'toolbar:Work', 2, 'work'),
+        link('c', 'C', 'https://c.example/', 'toolbar:Work', 3, 'work'),
+      ],
+      {
+        localToServer: {
+          [stay.id]: 'stay',
+          [work.id]: 'work',
+          [a.id]: 'a',
+          [b.id]: 'b',
+          [c.id]: 'c',
+          [d.id]: 'd',
+        },
+        serverToLocal: {
+          stay: stay.id,
+          work: work.id,
+          a: a.id,
+          b: b.id,
+          c: c.id,
+          d: d.id,
+        },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['Stay', 'Work']);
+    assert.deepEqual(fake.titles(work.id), ['A', 'B', 'D', 'C']);
+  });
+
+  it('applies a new order inside a folder when only the moved bookmarks are returned', async () => {
+    const fake = installFakeBookmarks();
+    const work = await fake.bookmarks.create({ parentId: '2', title: 'Work' });
+    const a = await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: work.id, title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: work.id, title: 'C', url: 'https://c.example/' });
+    const d = await fake.bookmarks.create({ parentId: work.id, title: 'D', url: 'https://d.example/' });
+    assert.deepEqual(fake.titles(work.id), ['A', 'B', 'C', 'D']);
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('d', 'D', 'https://d.example/', 'other:Work', 1, 'work'),
+        link('b', 'B', 'https://b.example/', 'other:Work', 2, 'work'),
+        link('c', 'C', 'https://c.example/', 'other:Work', 3, 'work'),
+      ],
+      {
+        localToServer: {
+          [work.id]: 'work',
+          [a.id]: 'a',
+          [b.id]: 'b',
+          [c.id]: 'c',
+          [d.id]: 'd',
+        },
+        serverToLocal: { work: work.id, a: a.id, b: b.id, c: c.id, d: d.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('2'), ['Work']);
+    assert.deepEqual(fake.titles(work.id), ['A', 'D', 'B', 'C']);
+  });
+
+  it('moves an existing folder child to the front when the whole folder is returned', async () => {
+    const fake = installFakeBookmarks();
+    const work = await fake.bookmarks.create({ parentId: '1', title: 'Work' });
+    const a = await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: work.id, title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: work.id, title: 'C', url: 'https://c.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('c', 'C', 'https://c.example/', 'toolbar:Work', 0, 'work'),
+        link('a', 'A', 'https://a.example/', 'toolbar:Work', 1, 'work'),
+        link('b', 'B', 'https://b.example/', 'toolbar:Work', 2, 'work'),
+      ],
+      {
+        localToServer: { [work.id]: 'work', [a.id]: 'a', [b.id]: 'b', [c.id]: 'c' },
+        serverToLocal: { work: work.id, a: a.id, b: b.id, c: c.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['Work']);
+    assert.deepEqual(fake.titles(work.id), ['C', 'A', 'B']);
+  });
+
+  it('does not count a separator when placing a returned bookmark', async () => {
+    const fake = installFakeBookmarks();
+    const a = await fake.bookmarks.create({ parentId: '1', title: 'A', url: 'https://a.example/' });
+    await fake.bookmarks.create({ parentId: '1', title: '-', type: 'separator' });
+    const b = await fake.bookmarks.create({ parentId: '1', title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: '1', title: 'C', url: 'https://c.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('d', 'D', 'https://d.example/', 'toolbar:', 2, null),
+        link('c', 'C', 'https://c.example/', 'toolbar:', 3, null),
+      ],
+      {
+        localToServer: { [a.id]: 'a', [b.id]: 'b', [c.id]: 'c' },
+        serverToLocal: { a: a.id, b: b.id, c: c.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['A', '-', 'B', 'D', 'C']);
+  });
+
+  it('keeps a separator in place when the full sibling list is returned', async () => {
+    const fake = installFakeBookmarks();
+    const a = await fake.bookmarks.create({ parentId: '1', title: 'A', url: 'https://a.example/' });
+    await fake.bookmarks.create({ parentId: '1', title: '-', type: 'separator' });
+    const b = await fake.bookmarks.create({ parentId: '1', title: 'B', url: 'https://b.example/' });
+    const c = await fake.bookmarks.create({ parentId: '1', title: 'C', url: 'https://c.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('a', 'A', 'https://a.example/', 'toolbar:', 0, null),
+        link('b', 'B', 'https://b.example/', 'toolbar:', 1, null),
+        link('c', 'C', 'https://c.example/', 'toolbar:', 2, null),
+      ],
+      {
+        localToServer: { [a.id]: 'a', [b.id]: 'b', [c.id]: 'c' },
+        serverToLocal: { a: a.id, b: b.id, c: c.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('1'), ['A', '-', 'B', 'C']);
+  });
+
+  it('does not count the menu mirror folder when placing a returned bookmark', async () => {
+    const fake = installFakeBookmarks();
+    await fake.bookmarks.create({ parentId: '2', title: 'Bookmarks Menu' });
+    const a = await fake.bookmarks.create({ parentId: '2', title: 'A', url: 'https://a.example/' });
+    const b = await fake.bookmarks.create({ parentId: '2', title: 'B', url: 'https://b.example/' });
+
+    await treeApply.applyServerBookmarks(
+      [
+        link('d', 'D', 'https://d.example/', 'other:', 1, null),
+        link('b', 'B', 'https://b.example/', 'other:', 2, null),
+      ],
+      {
+        localToServer: { [a.id]: 'a', [b.id]: 'b' },
+        serverToLocal: { a: a.id, b: b.id },
+      },
+      { syncRoot: 'other', removeLocalMissing: false, matchByUrl: false }
+    );
+
+    assert.deepEqual(fake.titles('2'), ['Bookmarks Menu', 'A', 'D', 'B']);
+  });
+
+  it('does not tombstone a second server row mapped onto a live folder', () => {
+    const local = [
+      { localId: '10', parentLocalId: null, kind: 'folder', title: 'Work', folder: 'toolbar:', position: 0, tags: ['__dir__'] },
+    ];
+    const snapshot = {
+      mine: { sig: 'x', updatedAt: '2026-01-01T00:00:00.000Z', folder: 'toolbar:', url: '' },
+      twin: { sig: 'y', updatedAt: '2026-01-01T00:00:00.000Z', folder: 'toolbar:', url: '' },
+    };
+    const { payload } = treeApply.toServerPayload(
+      local,
+      { localToServer: { 10: 'mine' }, serverToLocal: { mine: '10', twin: '10' } },
+      { snapshot, emitTombstones: true }
+    );
+    assert.equal(payload.some((row) => row._tombstone), false);
+  });
+
+  it('keeps a live folder when a tombstone names a second server row for it', async () => {
+    const fake = installFakeBookmarks();
+    const work = await fake.bookmarks.create({ parentId: '1', title: 'Work' });
+    await fake.bookmarks.create({ parentId: work.id, title: 'A', url: 'https://a.example/' });
+
+    const result = await treeApply.removeLocalByServerIds(['twin'], {
+      localToServer: { [work.id]: 'mine' },
+      serverToLocal: { mine: work.id, twin: work.id },
+    });
+
+    assert.equal(result.removed, 0);
+    assert.deepEqual(fake.titles('1'), ['Work']);
+    assert.equal(result.idMap.serverToLocal.twin, undefined);
+    assert.equal(result.idMap.serverToLocal.mine, work.id);
+  });
+
   it('gives same-titled sibling folders distinct paths', () => {
     const items = [
       { localId: 'w1', parentLocalId: null, kind: 'folder', title: 'Work', folder: 'other:', tags: ['__dir__'] },
@@ -366,12 +698,13 @@ function installFakeBookmarks() {
       title: node.title || '',
     };
     if (node.url) out.url = node.url;
+    if (node.type) out.type = node.type;
     return out;
   }
 
   function nest(node) {
     const out = view(node);
-    if (!node.url) out.children = (node.children || []).map(nest);
+    if (!node.url && node.children) out.children = node.children.map(nest);
     return out;
   }
 
@@ -409,6 +742,10 @@ function installFakeBookmarks() {
         url: details.url || undefined,
       });
       nextId += 1;
+      if (details.type === 'separator') {
+        node.type = 'separator';
+        delete node.children;
+      }
       if (node.url) delete node.children;
       parent.children.splice(index, 0, node);
       return view(node);

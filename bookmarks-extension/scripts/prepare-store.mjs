@@ -177,10 +177,9 @@ Privacy policy URL:
   https://github.com/offsyanka99/bookmarks-sync/blob/main/docs/PRIVACY.md
 
 What's new (paste):
-• Optional diagnostic log on this device (Options → Diagnostics). Off by default
-• Errors stay in that log even when debug logging is off
-• A downloaded log omits the API key and bookmark URLs and titles. It includes the API address
-• Logs stay on this device and are not uploaded
+• Saving a bookmark keeps it where you put it
+• Rearranging bookmarks inside a folder keeps that order
+• A sync no longer moves the changed bookmarks to the front of the folder
 • Use with Bookmarks Sync server 1.3.2
 
 Single purpose:
